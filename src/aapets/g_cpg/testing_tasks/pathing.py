@@ -227,6 +227,10 @@ class _PathFollower(MonitorBase):
                     self.robot.xpos, self.robot.xquat, 
                     alpha=alpha, beta=beta))
 
+        # t, dt = state.time, 1/self.frequency
+        # if t <= dt or int(t / 5 + 1e-9) != int((t - dt) / 5 + 1e-9):
+        #     print(f"t={t:.3f} {alpha=}")
+
         self.controller.set(alpha=alpha, beta=beta)
         # print(state.time, alpha, beta)
 

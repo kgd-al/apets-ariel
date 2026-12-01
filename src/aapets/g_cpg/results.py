@@ -3,8 +3,6 @@ import argparse
 import glob
 import itertools
 from pathlib import Path
-import pprint
-from turtle import right
 import warnings
 
 from matplotlib.colors import LinearSegmentedColormap
@@ -411,8 +409,7 @@ def pretty_print_pvalues(annotator, indent=""):
 def boxplot_with_success_rate(__df, __cols, __split, __title,
                               stats=False, labels=True, synthesis=True,
                               **kwargs):
-
-    strip_scale = 2
+    strip_scale = .5
     conditions = list(__df[__split].unique()) if __split is not None else []
 
     v_lim = (-5, 105)
@@ -429,8 +426,8 @@ def boxplot_with_success_rate(__df, __cols, __split, __title,
         sns.boxplot(**_bp_args, x=c, legend=False, showfliers=False, ax=ax)
         sns.stripplot(**_bp_args, x=c, ax=ax, **(stripplot_common_args | dict(
             color=sns.color_palette()[0] if __split is None else None, 
-            size=stripplot_common_args["size"] / strip_scale,
-            linewidth=stripplot_common_args["linewidth"] / strip_scale
+            size=stripplot_common_args["size"] * strip_scale,
+            linewidth=stripplot_common_args["linewidth"] * strip_scale
         )))
 
         ax.set_xlim(*v_lim)    
@@ -444,8 +441,10 @@ def boxplot_with_success_rate(__df, __cols, __split, __title,
             ax.set_xlabel(None)
         else:
             ax.set_xlabel("Performance (\\%)")
+            ax.tick_params("x", pad=0)
 
-        ax.set_yticks(ax.get_yticks(), [fmt_label(yl.get_text()) for yl in ax.get_yticklabels()])
+        # ax.set_yticks(ax.get_yticks(), [fmt_label(yl.get_text()) for yl in ax.get_yticklabels()])
+        ax.set_yticks(ax.get_yticks(), ["" for yl in ax.get_yticklabels()])
 
         if labels:
             if __split:
@@ -455,7 +454,7 @@ def boxplot_with_success_rate(__df, __cols, __split, __title,
                 counts = {None: __df[c].replace(-np.inf, np.nan).count()}  
             trans = blended_transform_factory(ax.transAxes, ax.transData)
 
-            ax.tick_params(axis="y", pad=5)
+            ax.tick_params(axis="y", pad=2)
             for count, y_pos in zip(counts.values(), ax.get_yticks(), strict=True):
                 ax.text(
                     0, y_pos, f"{count}",
@@ -469,14 +468,26 @@ def boxplot_with_success_rate(__df, __cols, __split, __title,
     ax1.set_yticklabels([])
     ax1.set_xlabel(__split)
     ax1 = ax1.twinx()
+    ax1.set_ylabel("Success ratio (\\%)")
     _vp_args = dict(data=__df, x=__split, y=success_ratio, hue=__split, ax=ax1)
     sns.boxplot(**_vp_args, showfliers=False, legend=True)
     sns.stripplot(**_vp_args, **(stripplot_common_args | dict(
-        color=sns.color_palette()[0] if __split is None else None)))
+        color=sns.color_palette()[0] if __split is None else None,
+        size=stripplot_common_args["size"] * strip_scale,
+        linewidth=stripplot_common_args["linewidth"] * strip_scale
+    )))
     ax1.set_xticks([], [])
     ax1.set_ylim(*v_lim)
 
     if __split is not None:
+        leg = ax1.get_legend()
+        for t in leg.get_texts():
+            t.set_text(fmt_label(t.get_text()))
+        sns.move_legend(
+            ax1, "upper center", bbox_to_anchor=(0.5, 1.0),
+            bbox_transform=fig.transFigure, ncol=3, frameon=True, title=__split,
+            borderaxespad=-.2)
+
         offset = 0
         pairs = list(itertools.combinations(conditions, r=2))
         annotator = Annotator(pairs=pairs, plot='violinplot', **_vp_args)
@@ -501,19 +512,19 @@ def boxplot_with_success_rate(__df, __cols, __split, __title,
         if stats:
             annotator.annotate(line_offset_to_group=offset)
 
-    maybe_save(fig, synthesis, title=__title, tight=False, **kwargs)
+    maybe_save(fig, synthesis, title=__title, tight=False, pad_inches=0, **kwargs)
 
 
 # ==============================================================================
 
-def spiderplot(df, x, y, col, *, band=(.25, .75), title=None, synthesis=True):
+def spiderplot(df, x, y, col, *, band=(.25, .75), cols=None, title=None, synthesis=True):
     def closed(a): return np.append(a, a[0])
     columns = list(df[col].unique())
     levels = list(df[x].unique())
     pal = dict(zip(levels, sns.color_palette("colorblind", len(levels)+1)[1:]))
     rows = int(np.sqrt(len(columns)))
-    cols = len(columns) // rows
-    fig, axes = plt.subplots(rows, cols, subplot_kw=dict(projection="polar"))
+    _cols = len(columns) // rows
+    fig, axes = plt.subplots(rows, _cols, subplot_kw=dict(projection="polar"))
     for c, ax in zip(columns, axes.flatten()):
         g = df[df[col] == c].groupby(x, observed=True)[y]
         q = g.quantile([band[0], .5, band[1]]).unstack()
@@ -540,41 +551,45 @@ def spiderplot(df, x, y, col, *, band=(.25, .75), title=None, synthesis=True):
         [fmt_label(lbl) for lbl in levels], ncol=len(levels), #frameon=False,
         loc="lower center", bbox_to_anchor=(0.5, top + .01))
 
-    maybe_save(fig, synthesis, title=title, cols=.75, tight=True)
+    maybe_save(fig, synthesis, title=title, cols=cols or .75, tight=True)
 
 
 # ==============================================================================
 
-def plot_brain_activity(subpath: str, title: str, only_sections = None):
+def plot_brain_activity(subpath: str, title: str, cols=1, duration=None, only_sections = None):
     __df = pd.read_csv(args.root.joinpath(subpath))
 
     columns = [c for c in __df.columns if c[-3:] == "pos"]
     if "index" in __df.columns and only_sections is not None:
-        cols = len(only_sections)
+        _cols = len(only_sections)
     else:
-        cols = 1
+        _cols = 1
+
+    if duration is not None:
+        __df = __df[__df["Time"] <= duration]
 
     if "richard" not in subpath:
         columns = list(reversed(columns))
 
-    fig, axes = plt.subplots(len(columns), cols, sharex="col")
+    fig, axes = plt.subplots(len(columns), _cols, sharex="col")
     palette = sns.color_palette("colorblind", 3)
 
     def do_plot(_axes, _df):
-        n = len(_axes)
-        for i, (c, ax) in enumerate(zip(columns, _axes)):
+        for c, ax in zip(columns, _axes):
             right_side = (
                 c.split("-")[1][0] in "rb"  # Ariel
                 or c.split("_")[1][1] == "R"  # Unitree
             )
             color = palette[2 if right_side else 1]
-            ax.margins(x=0, y=0.03)
-            ax.plot(_df["Time"], _df[c], lw=0.5, color=color)
+            ax.margins(x=0, y=.05)
+            ax.plot(_df["Time"], _df[c], lw=0.5, color=color, clip_on=False)
             ax.set_yticks([], [])
             ax.xaxis.set_major_locator(MultipleLocator(5))
             ax.xaxis.set_minor_locator(AutoMinorLocator(5))
-            ax.grid(True, axis="x", which="minor", linewidth=0.2)
-            ax.set_zorder(n - i)
+            ax.tick_params(axis="x", length=2, pad=1)
+            ax.grid(True, axis="x", which="minor", linewidth=0.2, zorder=-10)
+            for s in ax.spines.values():
+                s.set_visible(False)
 
         fig.canvas.draw()
         for x_lbl in _axes[-1].xaxis.get_major_ticks():
@@ -583,7 +598,7 @@ def plot_brain_activity(subpath: str, title: str, only_sections = None):
                 break
         _axes[-1].set_xlabel("Time (s)")
 
-    if cols > 1:
+    if _cols > 1:
         starts = np.flatnonzero(__df["index"].to_numpy() == 0)
         starts = np.append(starts, __df.index[-1])
         __dfs = [__df.iloc[starts[i]:starts[i+1]] for i in only_sections]
@@ -596,11 +611,13 @@ def plot_brain_activity(subpath: str, title: str, only_sections = None):
         [Line2D([], [], ls="-", color=palette[i+1]) for i in range(2)],
         ["left", "right"], ncol=2, title="Actuator's side",
         frameon=False, columnspacing=0.3,
-        loc="lower center", bbox_to_anchor=(0.5, 1))
+        loc="lower center", bbox_to_anchor=(0.5, 1),
+        borderaxespad=0, borderpad=0.2
+    )
 
     fig.subplots_adjust(hspace=0, wspace=.025, left=0.0, right=1.0, top=1.0, bottom=0.0)
 
-    maybe_save(fig, True, title=title, cols=.5, ratio=.1, pad_inches=0)
+    maybe_save(fig, True, title=title, cols=.5 / cols, ratio=.003+.01*len(axes), pad_inches=0, tight=False)
 
 # ==============================================================================
 
@@ -624,18 +641,19 @@ with PdfPages(pdf_summary_file) as summary_pdf, PdfPages(pdf_synthesis_file) as 
         "Overall performance for best condition", cols=1.5, ratio=1)
 
     plot_brain_activity("evo/locomotion/both/run-6/champion.eval.+figure8.csv",
+                        duration=60, cols=.6,
                         title="CPG activity for figure of 8 task")
-    plot_brain_activity("evo/locomotion/both/run-6/champion.eval.parking.csv",
-                        title="CPG activity for parking task",
-                        only_sections=[0, 7])
+    # plot_brain_activity("evo/locomotion/both/run-6/champion.eval.parking.csv",
+    #                     title="CPG activity for parking task",
+    #                     only_sections=[0, 7])
 
     boxplot_with_success_rate(
         evo_df[evo_df[task] == "locomotion"], sorted_evals, symmetry,
-        "Impact of symmetry on multi-task testing performance")
+        "Impact of symmetry on multi-task testing performance", cols=1.5, ratio=2/3)
 
     boxplot_with_success_rate(
         evo_df[evo_df[symmetry] == "both"], sorted_evals, task,
-        "Impact of training type on multi-task testing performance")
+        "Impact of training type on multi-task testing performance", cols=1.5, ratio=2/3)
 
     for t in fixed_df[task].unique():
         boxplot_with_success_rate(
@@ -644,7 +662,7 @@ with PdfPages(pdf_summary_file) as summary_pdf, PdfPages(pdf_synthesis_file) as 
             synthesis=False)
 
     spiderplot(fixed_df, x=task, y=success_ratio, col=m_value,
-               title="Impact of training type on fixed morphologies")
+               title="Impact of training type on fixed morphologies", cols=1.5)
 
     plot_brain_activity("../../../papers/g_cpg/hardware/zoo-run-35.hinges.csv",
                         title="CPG activity for hardware in figure of 8 task")
